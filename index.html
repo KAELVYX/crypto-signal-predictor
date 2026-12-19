@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Crypto next-day direction predictor</title>
+<style>
+  :root { --bg:#0f1115; --panel:#171a21; --line:#2a2f3a; --text:#e7e9ee; --muted:#9aa3b2; --accent:#5b9dff; --good:#3ecf8e; --bad:#ff6b6b; --warn:#f5b041; }
+  * { box-sizing: border-box; }
+  body { margin:0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--text); }
+  main { max-width: 980px; margin: 0 auto; padding: 28px 18px 60px; }
+  h1 { font-size: 26px; margin: 0 0 4px; }
+  h2 { font-size: 18px; margin: 0 0 10px; }
+  p { margin: 6px 0; }
+  .muted { color: var(--muted); }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:18px; margin-top:18px; }
+  .note { border-left:3px solid var(--warn); padding:8px 12px; background:#1d1a12; border-radius:6px; margin-top:12px; }
+  button { background:var(--accent); color:#fff; border:0; border-radius:8px; padding:10px 16px; font-size:15px; cursor:pointer; margin:4px 8px 4px 0; }
+  button.secondary { background:#2a3140; }
+  button:disabled { opacity:.5; cursor:default; }
+  pre#log { background:#0b0d11; border:1px solid var(--line); border-radius:8px; padding:10px; max-height:240px; overflow:auto; font-size:12.5px; white-space:pre-wrap; margin:10px 0 0; }
+  table { border-collapse: collapse; width:100%; margin:8px 0; font-size:14px; }
+  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); }
+  th { color: var(--muted); font-weight:600; }
+  td.num, th.num { text-align:right; font-variant-numeric: tabular-nums; }
+  .big { display:flex; gap:12px; flex-wrap:wrap; margin:8px 0; }
+  .stat { flex:1 1 180px; background:#0f1218; border:1px solid var(--line); border-radius:10px; padding:12px; }
+  .stat .v { font-size:26px; font-weight:700; }
+  .stat .l { color:var(--muted); font-size:13px; }
+  .bar { height:10px; background:var(--accent); border-radius:5px; }
+  .up { color: var(--good); } .down { color: var(--bad); }
+  .hidden { display:none; }
+  .err { color: var(--bad); white-space: pre-wrap; }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Crypto next-day direction predictor</h1>
+  <p class="muted">BS Artificial Intelligence class project. It predicts whether a coin's daily close tomorrow will be higher than today's, using only data known at today's close.</p>
+  <div class="note">This is a learning project, not trading advice. Daily crypto moves are close to a coin flip, and the honest test below shows how small any edge is.</div>
+
+  <div class="panel" id="trainPanel">
+    <h2>1. Train the model</h2>
+    <p>Training runs right here in your browser with Python (Pyodide) and scikit-learn. It downloads about 8 years of daily Binance candles for 12 coins, builds the features, picks a model on 2023, and tests it once on 2024 onward. Expect a few minutes; keep this tab open.</p>
+    <button id="trainBtn">Train the model</button>
+    <span id="savedNote" class="muted hidden">Showing the last run saved in this browser.</span>
+    <pre id="log" class="hidden"></pre>
+    <div id="error" class="err"></div>
+  </div>
+
+  <div id="results" class="hidden">
+    <div class="panel">
+      <h2>2. Honest test result (data the model never saw)</h2>
+      <div id="headline" class="big"></div>
+      <p class="muted" id="periods"></p>
+      <table id="modelTable"></table>
+      <p class="muted">Accuracy is the share of days the up/down call was right. AUC above 0.5 means the model ranks up days above down days better than chance. "Confident days" counts only days where the model's probability was above 0.55 or below 0.45.</p>
+    </div>
+
+    <div class="panel">
+      <h2>3. Fresh check on newer days</h2>
+      <p class="muted">The training data ends in 2025. These are later days, pulled live from Binance, that the model has never seen.</p>
+      <div id="fresh"></div>
+    </div>
+
+    <div class="panel">
+      <h2>4. Today's signals</h2>
+      <p class="muted">Probability that the next daily close is higher than the last full day's close. Daily candles close at 00:00 UTC (5 AM in Pakistan). The 90-day hit rate is how often the call was right over the last 90 days.</p>
+      <div id="live"></div>
+    </div>
+
+    <div class="panel">
+      <h2>5. Per coin and features (test period)</h2>
+      <table id="coinTable"></table>
+      <h3 style="font-size:15px;margin:14px 0 4px">What the chosen model leans on</h3>
+      <table id="impTable"></table>
+    </div>
+
+    <div class="panel">
+      <h2>6. Validation (how the model was picked)</h2>
+      <table id="valTable"></table>
+    </div>
+
+    <div class="panel">
+      <h2>7. Save the trained model</h2>
+      <p>Publishing puts <code>model.joblib</code> and <code>results.json</code> into the private model repo <a id="repoLink" target="_blank"></a>. You'll be asked to sign in with Hugging Face and allow it once.</p>
+      <button id="publishBtn">Publish to my Hugging Face</button>
+      <button id="dlModel" class="secondary">Download model.joblib</button>
+      <button id="dlResults" class="secondary">Download results.json</button>
+      <p id="publishMsg"></p>
+      <p class="muted">If the publish button doesn't work inside this page, download both files and upload them on the model repo page (Files and versions, then Add file, then Upload files).</p>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>About the method</h2>
+    <p><b>Data:</b> daily OHLCV candles for BTC, ETH, BNB, XRP, ADA, SOL, DOGE, LINK, LTC, AVAX, DOT and TRX from the public Hugging Face dataset rogerdehe/klines-binance (Binance spot, USDT pairs, 2017 to 2025).</p>
+    <p><b>Features (19):</b> log returns over 1, 3, 7, 14 and 30 days; distance from the 7, 21 and 50 day moving averages; 7 vs 21 day average; RSI 14; 7 and 30 day volatility and their ratio; volume vs its 20 day average; day range and where the close sits in it; and BTC's own 1 day return, 7 day return and distance from its 21 day average.</p>
+    <p><b>Split by time, no shuffling:</b> train up to 2022, validation in 2023 for picking the model, test from 2024 to the end of the data, scored once. The day on each boundary is dropped so no label leaks across.</p>
+    <p><b>Models:</b> Random Forest (depth 4, 6, 8), Histogram Gradient Boosting (learning rate 0.03 or 0.1, depth 2 or 3) and Logistic Regression, all trained on the 12 coins pooled together. Baselines: always predict up, and repeat yesterday's direction.</p>
+  </div>
+</main>
+
+<script type="module">
+import { parquetReadObjects, asyncBufferFromUrl } from "https://cdn.jsdelivr.net/npm/hyparquet@1.35.2/+esm";
+import { compressors } from "https://cdn.jsdelivr.net/npm/hyparquet-compressors@1.1.5/+esm";
+
+const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/";
+const DATASET = "rogerdehe/klines-binance";
+const COINS = ["BTC","ETH","BNB","XRP","ADA","SOL","DOGE","LINK","LTC","AVAX","DOT","TRX"];
+const MODEL_REPO = "kaelvyx/crypto-signal-predictor";
+const STASH = "csp_last_run_v1";
+const DAY = 86400000;
+
+const $ = (id) => document.getElementById(id);
+const logEl = $("log");
+function log(msg) { logEl.classList.remove("hidden"); logEl.textContent += msg + "\n"; logEl.scrollTop = logEl.scrollHeight; }
+function fail(e) { $("error").textContent = "Something went wrong: " + (e && e.stack ? e.stack : e); $("trainBtn").disabled = false; }
+$("repoLink").href = "https://huggingface.co/" + MODEL_REPO;
+$("repoLink").textContent = MODEL_REPO;
+
+let state = null; // { results, modelB64, savedAt }
+
+// ---------------------------------------------------------------- data
+async function datasetSha() {
+  try { const r = await fetch("https://huggingface.co/api/datasets/" + DATASET); return (await r.json()).sha || "main"; }
+  catch { return "main"; }
+}
+
+async function loadHistory(sha) {
+  const out = {};
+  for (const c of COINS) {
+    const url = `https://huggingface.co/datasets/${DATASET}/resolve/${sha}/spot/1d/${c}_USDT.parquet`;
+    const buf = await (await fetch(url)).arrayBuffer();
+    const rows = await parquetReadObjects({ file: buf, compressors });
+    out[c] = toColumns(rows.map(r => [new Date(r.date).getTime(), +r.open, +r.high, +r.low, +r.close, +r.volume]));
+    log(`  ${c}: ${rows.length} days, ${isoDay(out[c].t[0])} to ${isoDay(out[c].t[out[c].t.length - 1])}`);
+  }
+  return out;
+}
+
+function toColumns(rows) {
+  rows.sort((a, b) => a[0] - b[0]);
+  const c = { t: [], open: [], high: [], low: [], close: [], volume: [] };
+  for (const r of rows) { c.t.push(r[0]); c.open.push(r[1]); c.high.push(r[2]); c.low.push(r[3]); c.close.push(r[4]); c.volume.push(r[5]); }
+  return c;
+}
+const isoDay = (ms) => new Date(ms).toISOString().slice(0, 10);
+
+async function binanceDaily(coin, startMs) {
+  const rows = []; let start = startMs; const now = Date.now();
+  for (let i = 0; i < 10; i++) {
+    const url = `https://data-api.binance.vision/api/v3/klines?symbol=${coin}USDT&interval=1d&limit=1000&startTime=${start}`;
+    const r = await fetch(url); if (!r.ok) throw new Error("Binance " + r.status);
+    const k = await r.json(); if (!k.length) break;
+    for (const x of k) if (x[6] < now) rows.push([x[0], +x[1], +x[2], +x[3], +x[4], +x[5]]); // closed candles only
+    if (k.length < 1000) break;
+    start = k[k.length - 1][0] + DAY;
+  }
+  return rows;
+}
+
+async function coinbaseDaily(coin, startMs) {
+  const rows = []; let end = Math.floor(Date.now() / DAY) * DAY; // today's 00:00 UTC; today's candle is partial
+  while (end > startMs) {
+    const start = Math.max(startMs, end - 299 * DAY);
+    const url = `https://api.exchange.coinbase.com/products/${coin}-USD/candles?granularity=86400&start=${new Date(start).toISOString()}&end=${new Date(end - 1000).toISOString()}`;
+    const r = await fetch(url); if (!r.ok) throw new Error("Coinbase " + r.status);
+    for (const x of await r.json()) { const t = x[0] * 1000; if (t + DAY <= Date.now()) rows.push([t, +x[3], +x[2], +x[1], +x[4], +x[5]]); }
+    end = start;
+  }
+  return rows;
+}
+
+async function loadFresh(startMs) {
+  const out = {};
+  for (const c of COINS) {
+    try { out[c] = toColumns(await binanceDaily(c, startMs)); }
+    catch (e1) {
+      try { out[c] = toColumns(await coinbaseDaily(c, startMs)); log(`  ${c}: Binance unavailable, used Coinbase`); }
+      catch (e2) { log(`  ${c}: no fresh data (${e1.message}; ${e2.message})`); }
+    }
+  }
+  if (!out.BTC) return null;
+  return out;
+}
+
+// ---------------------------------------------------------------- worker (Python)
+const WORKER = `
+let py = null;
+self.onmessage = async (ev) => {
+  const m = ev.data;
+  try {
+    if (m.cmd === "init") {
+      const { loadPyodide } = await import("${PYODIDE}pyodide.mjs");
+      py = await loadPyodide({ indexURL: "${PYODIDE}" });
+      self.postMessage({ log: "Python ready, loading scikit-learn and pandas..." });
+      await py.loadPackage(["numpy", "pandas", "scikit-learn", "joblib"]);
+      py.FS.writeFile("/home/pyodide/core.py", m.core);
+      py.runPython("import sys; sys.path.insert(0, '/home/pyodide'); import core; core.N_JOBS = 1");
+      self.postMessage({ done: "init" });
+    } else if (m.cmd === "train") {
+      py.globals.set("hist_cols", py.toPy(m.cols));
+      py.globals.set("sha", m.sha);
+      py.globals.set("jslog", (s) => self.postMessage({ log: s }));
+      py.runPython(\`
+frames = core.frames_from_columns(hist_cols)
+results, models, chosen = core.run(frames, sha, log=jslog)
+model = models[chosen]
+model_bytes = core.export_model(model, chosen)
+\`);
+      const json = py.runPython("core.to_json(results)");
+      const bytes = py.globals.get("model_bytes").toJs();
+      self.postMessage({ done: "train", results: json, model: bytes });
+    } else if (m.cmd === "fresh") {
+      py.globals.set("new_cols", py.toPy(m.cols));
+      const json = py.runPython(\`
+new_frames = core.frames_from_columns(new_cols)
+core.to_json({"fresh": core.fresh_check(model, new_frames, results["periods"]["test"][1]),
+              "live": core.live_signals(model, new_frames)})
+\`);
+      self.postMessage({ done: "fresh", out: json });
+    }
+  } catch (e) { self.postMessage({ error: String(e && e.message ? e.message : e) }); }
+};`;
+
+let worker = null;
+function ask(msg) {
+  return new Promise((resolve, reject) => {
+    worker.onmessage = (ev) => {
+      const d = ev.data;
+      if (d.log) log(d.log);
+      else if (d.error) reject(new Error(d.error));
+      else if (d.done === msg.cmd) resolve(d);
+    };
+    worker.postMessage(msg);
+  });
+}
+
+// ---------------------------------------------------------------- train flow
+$("trainBtn").onclick = async () => {
+  $("trainBtn").disabled = true; $("error").textContent = ""; logEl.textContent = ""; $("savedNote").classList.add("hidden");
+  const t0 = performance.now();
+  try {
+    log("Starting Python in your browser (first time downloads about 30 MB)...");
+    worker = new Worker(URL.createObjectURL(new Blob([WORKER], { type: "text/javascript" })), { type: "module" });
+    const core = await (await fetch("core.py")).text();
+    await ask({ cmd: "init", core });
+    log("Downloading daily candles from Hugging Face...");
+    const sha = await datasetSha();
+    const cols = await loadHistory(sha);
+    log("Training and testing (this is the slow part)...");
+    const tr = await ask({ cmd: "train", cols, sha });
+    const results = JSON.parse(tr.results);
+    log(`Chosen model: ${results.chosen_model}`);
+    log("Pulling newer days from Binance for the fresh check...");
+    const startMs = Date.parse(results.periods.test[1]) - 120 * DAY;
+    const fresh = await loadFresh(startMs);
+    if (fresh) {
+      const fr = JSON.parse((await ask({ cmd: "fresh", cols: fresh })).out);
+      results.fresh_check = fr.fresh; results.live_signals = fr.live;
+      results.live_signals_made_at = new Date().toISOString();
+    } else log("Could not reach Binance or Coinbase, skipping the fresh check.");
+    results.browser_seconds = Math.round((performance.now() - t0) / 1000);
+    log(`Done in ${results.browser_seconds} s.`);
+    state = { results, modelB64: b64(tr.model), savedAt: new Date().toISOString() };
+    try { localStorage.setItem(STASH, JSON.stringify(state)); } catch { log("(Could not save this run in the browser; download the files before leaving.)"); }
+    render(state.results);
+  } catch (e) { fail(e); }
+  $("trainBtn").disabled = false; $("trainBtn").textContent = "Train again";
+};
+
+// ---------------------------------------------------------------- render
+const pct = (x) => x == null ? "n/a" : (100 * x).toFixed(1) + "%";
+const f3 = (x) => x == null ? "n/a" : x.toFixed(3);
+const nice = (n) => n.replace("random_forest_d", "Random Forest, depth ").replace("grad_boost_lr", "Gradient Boosting, lr ").replace("_d", ", depth ").replace("logistic_regression", "Logistic Regression");
+function table(el, head, rows) {
+  $(el).innerHTML = "<tr>" + head.map((h, i) => `<th class="${i ? "num" : ""}">${h}</th>`).join("") + "</tr>" +
+    rows.map(r => "<tr>" + r.map((c, i) => `<td class="${i ? "num" : ""}">${c}</td>`).join("") + "</tr>").join("");
+}
+
+function render(R) {
+  $("results").classList.remove("hidden");
+  const best = R.test[R.chosen_model];
+  const alwaysKey = Object.keys(R.baselines).find(k => k.startsWith("always_"));
+  $("headline").innerHTML = [
+    [pct(best.accuracy), "Chosen model accuracy (" + nice(R.chosen_model) + ")"],
+    [pct(R.baselines[alwaysKey]), "Baseline: " + alwaysKey.replace("_", " ")],
+    [pct(R.baselines.repeat_yesterday), "Baseline: repeat yesterday"],
+    [f3(best.auc), "Chosen model AUC"],
+  ].map(([v, l]) => `<div class="stat"><div class="v">${v}</div><div class="l">${l}</div></div>`).join("");
+  $("periods").textContent = `Train ${R.periods.train.join(" to ")} (${R.rows.train} rows), validation ${R.periods.validation.join(" to ")} (${R.rows.validation}), test ${R.periods.test.join(" to ")} (${R.rows.test}). Days going up in the test period: ${pct(R.baselines.test_up_rate)}.`;
+  table("modelTable", ["Model (test period)", "Accuracy", "AUC", "Confident days", "Accuracy on confident days"],
+    Object.entries(R.test).map(([n, s]) => [nice(n) + (n === R.chosen_model ? " (chosen)" : ""), pct(s.accuracy), f3(s.auc), pct(s.confident_share), pct(s.confident_accuracy)]));
+
+  const F = R.fresh_check;
+  if (F) {
+    $("fresh").innerHTML = `<div class="big">
+      <div class="stat"><div class="v">${pct(F.total.model_accuracy)}</div><div class="l">Model on ${F.total.days} new coin-days</div></div>
+      <div class="stat"><div class="v">${pct(F.total.always_up)}</div><div class="l">Always up</div></div>
+      <div class="stat"><div class="v">${pct(F.total.repeat_yesterday)}</div><div class="l">Repeat yesterday</div></div></div><table id="freshTable"></table>`;
+    table("freshTable", ["Coin", "Days", "From", "To", "Model", "Always up"], F.per_coin.map(r => [r.coin, r.days, r.from, r.to, pct(r.model_accuracy), pct(r.always_up)]));
+  } else $("fresh").innerHTML = `<p class="muted">Not available in this run.</p>`;
+
+  if (R.live_signals && R.live_signals.length) {
+    $("live").innerHTML = `<table id="liveTable"></table><p class="muted">Made ${new Date(R.live_signals_made_at).toLocaleString()}. Train again later to refresh.</p>`;
+    table("liveTable", ["Coin", "Last full day", "Close", "Chance next close is higher", "Call", "90-day hit rate"],
+      R.live_signals.map(s => [s.coin, s.last_day, s.close.toPrecision(6), pct(s.p_up),
+        s.p_up >= 0.5 ? `<span class="up">Up</span>` : `<span class="down">Down</span>`, pct(s.hit_90d)]));
+  } else $("live").innerHTML = `<p class="muted">Not available in this run.</p>`;
+
+  const strat = best.strategy || {};
+  table("coinTable", ["Coin", "Test days", "Days up", "Model accuracy", "Toy strategy*", "Buy and hold"],
+    Object.entries(R.per_coin_test).map(([c, s]) => [c, s.n, pct(s.up_rate), pct(s.accuracy), strat[c] ? pct(strat[c].model) : "", strat[c] ? pct(strat[c].buy_and_hold) : ""]));
+  if (!$("stratNote")) $("coinTable").insertAdjacentHTML("afterend", `<p class="muted" id="stratNote">*Toy strategy: hold the coin on days the model says up, cash otherwise, minus a 0.1% fee per switch. No slippage, no taxes, not a real backtest.</p>`);
+  const imp = Object.entries(R.feature_importance).sort((a, b) => b[1] - a[1]);
+  const top = imp.length ? imp[0][1] || 1 : 1;
+  table("impTable", ["Feature", "Weight"], imp.map(([k, v]) => [k, `<div style="display:flex;gap:8px;align-items:center;justify-content:flex-end">${v.toFixed(3)}<div class="bar" style="width:${Math.max(2, 160 * v / top)}px"></div></div>`]));
+  table("valTable", ["Model (validation 2023)", "Accuracy", "AUC"],
+    Object.entries(R.validation).map(([n, s]) => [nice(n) + (n === R.chosen_model ? " (chosen)" : ""), pct(s.accuracy), f3(s.auc)]));
+}
+
+// ---------------------------------------------------------------- save / publish
+function b64(u8) { let s = ""; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); }
+function unb64(s) { const b = atob(s); const u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; }
+function download(name, blob) { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; a.click(); }
+const resultsBlob = () => new Blob([JSON.stringify(state.results, null, 2)], { type: "application/json" });
+$("dlModel").onclick = () => state && download("model.joblib", new Blob([unb64(state.modelB64)]));
+$("dlResults").onclick = () => state && download("results.json", resultsBlob());
+
+async function publish(oauth) {
+  const { uploadFiles } = await import("https://cdn.jsdelivr.net/npm/@huggingface/hub@2.19.0/+esm");
+  $("publishMsg").textContent = "Uploading to " + MODEL_REPO + "...";
+  await uploadFiles({
+    repo: { type: "model", name: MODEL_REPO }, accessToken: oauth.accessToken,
+    files: [{ path: "model.joblib", content: new Blob([unb64(state.modelB64)]) }, { path: "results.json", content: resultsBlob() }],
+    commitTitle: "Upload trained model and results (" + state.results.chosen_model + ")",
+  });
+  $("publishMsg").innerHTML = `<span class="up">Published.</span> The files are in <a target="_blank" href="https://huggingface.co/${MODEL_REPO}/tree/main">${MODEL_REPO}</a>.`;
+  localStorage.setItem(STASH + "_published", state.savedAt);
+}
+
+$("publishBtn").onclick = async () => {
+  if (!state) return;
+  try {
+    const { oauthLoginUrl } = await import("https://cdn.jsdelivr.net/npm/@huggingface/hub@2.19.0/+esm");
+    localStorage.setItem(STASH + "_publish_pending", "1");
+    window.location.href = await oauthLoginUrl({ scopes: window.huggingface?.variables?.OAUTH_SCOPES || "openid profile write-repos" });
+  } catch (e) { $("publishMsg").innerHTML = `<span class="err">Sign-in didn't start: ${e.message}. Use the download buttons instead.</span>`; }
+};
+
+// ---------------------------------------------------------------- on load
+(async () => {
+  try { const s = localStorage.getItem(STASH); if (s) { state = JSON.parse(s); render(state.results); $("savedNote").classList.remove("hidden"); $("trainBtn").textContent = "Train again"; } } catch {}
+  if (localStorage.getItem(STASH + "_publish_pending")) {
+    try {
+      const { oauthHandleRedirectIfPresent } = await import("https://cdn.jsdelivr.net/npm/@huggingface/hub@2.19.0/+esm");
+      const oauth = await oauthHandleRedirectIfPresent();
+      if (oauth && state) { localStorage.removeItem(STASH + "_publish_pending"); history.replaceState(null, "", location.pathname); await publish(oauth); }
+    } catch (e) { localStorage.removeItem(STASH + "_publish_pending"); $("publishMsg").innerHTML = `<span class="err">Publishing failed: ${e.message}. Use the download buttons and upload the files on the repo page.</span>`; }
+  }
+})();
+</script>
+</body>
+</html>
