@@ -4,6 +4,8 @@ A machine learning model that predicts whether a coin's **next daily close will 
 
 **This is a learning project, not trading advice.** Daily crypto direction is close to a coin flip, and the point of this project is to test that honestly rather than to promise returns.
 
+**[Try it live](https://kaelvyx.github.io/crypto-signal-predictor/)** (training takes a few minutes in your browser)
+
 ## What it does
 
 - Pulls daily candles for 12 coins (BTC, ETH, BNB, XRP, ADA, SOL, DOGE, LINK, LTC, AVAX, DOT, TRX) from the public Hugging Face dataset [rogerdehe/klines-binance](https://huggingface.co/datasets/rogerdehe/klines-binance)
@@ -14,7 +16,7 @@ A machine learning model that predicts whether a coin's **next daily close will 
 
 ## Run it
 
-**In the browser:** serve this folder from any static host (GitHub Pages works) and open `index.html`. It loads Pyodide and scikit-learn, downloads the data and trains the model on your device. No server needed.
+**In the browser:** open the [live version](https://kaelvyx.github.io/crypto-signal-predictor/), or serve this folder from any static host and open `index.html`. It loads Pyodide and scikit-learn, downloads the data and trains the model on your device. No server needed.
 
 **On your computer:**
 
